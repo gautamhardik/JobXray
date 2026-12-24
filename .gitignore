@@ -10,4 +10,16 @@ __pycache__/
 
 # Generated launch video workspace
 brag-output/
-backend/.search-cache/
+
+# Database and local results
+backend/data/
+backend/evals/results*.jsonl
+.ruff_cache/
+
+# A filled-in settings file in the wrong place must never be committed
+backend/scripts/.env*
+
+# Built by backend/scripts/vercel_bundle.py, and Vercel's own project links
+backend/.vercel-api/
+backend/.vercel-api.link/
+.vercel/
