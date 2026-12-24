@@ -28,7 +28,7 @@ Fake job and internship offers work because they look ordinary. JobXray reads wh
 https://github.com/user-attachments/assets/d4632496-1b53-40e8-ad59-8dd2d5e87c76
 
 
-<p align="center"><sub>Recorded on the live site with its built-in example, slightly sped up. A new check takes about one to two minutes.</sub></p>
+<p align="center"><sub>Recorded on the live site, with sped-up parts labelled. The scam messages are made up and have no link to the companies they name. A new check takes about one to two minutes.</sub></p>
 
 ## Three answers
 
