@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.pipeline import run_investigation
 from app.investigation.progress import Progress
 from app.main import app, explain, jobs
@@ -33,7 +33,7 @@ def test_steps_finish_in_order_with_notes():
     assert steps["funnel"].note == "1 of 6 stages"
     assert steps["domain"].state == "skipped"  # no domain proposed by the scripted model
     assert steps["decide"].state == "done"
-    assert "VERIFY FIRST" in steps["decide"].note
+    assert "STOP" in steps["decide"].note  # the text asks for a fee, although the scripted model missed it
 
 
 def test_polling_sees_active_then_done():
@@ -61,7 +61,7 @@ def test_polling_sees_active_then_done():
 def test_unknown_id_is_404_with_plain_message():
     response = TestClient(app).get("/api/investigations/doesnotexist")
     assert response.status_code == 404
-    assert response.json()["detail"] == "This investigation was interrupted. Start again."
+    assert response.json()["detail"] == "This investigation has expired or was deleted. Start a new one."
 
 
 def test_unexpected_errors_never_leak_internals():

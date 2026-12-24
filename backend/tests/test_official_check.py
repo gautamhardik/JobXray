@@ -6,13 +6,18 @@ spec.md > Decisions and Open Issues > Derived implementation decisions.
 
 from pathlib import Path
 
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.observe import Observation, Observations, check_observation_quotes
 from app.investigation.pipeline import run_investigation
 from app.investigation.plan import PlanProposal, check_domain
 from tests.helpers import ScriptedClient, fetched, saved_scraper
 
 FEE_TEXT = (Path(__file__).parent / "fixtures" / "fee_conversation.txt").read_text(encoding="utf-8")
+# The same offer without the fee or the WhatsApp group.
+PLAIN_TEXT = (
+    "Hi Priya, this is Rahul from the HR team at Nexora Technologies.\n"
+    "Congratulations! You have been shortlisted for our Business Analyst Internship (stipend ₹25,000/month)."
+)
 
 HOME = "https://nexora.example/"
 CAREERS = "https://nexora.example/careers"
@@ -78,7 +83,7 @@ def test_unreachable_homepage_is_not_established():
 
 def test_role_listed_on_official_careers_page_is_verified_and_proceed_without_fee():
     client = ScriptedClient(_extraction(with_fee=False), NEXORA, Observations(observations=[ROLE_LISTED]))
-    result = run_investigation(FEE_TEXT, client, saved_scraper({HOME: "nexora_home.html", CAREERS: "nexora_careers_with_role.html"}))
+    result = run_investigation(PLAIN_TEXT, client, saved_scraper({HOME: "nexora_home.html", CAREERS: "nexora_careers_with_role.html"}))
     record = _record(result, "opportunity")
     assert record.status == "verified"
     assert record.source_url == CAREERS
@@ -96,7 +101,7 @@ def test_inspected_careers_page_without_the_role_is_unverified_and_fee_means_sto
 
 def test_blocked_careers_page_is_unknown_not_unverified():
     client = ScriptedClient(_extraction(with_fee=False), NEXORA, Observations(observations=[]))
-    result = run_investigation(FEE_TEXT, client, saved_scraper({HOME: "nexora_home.html", CAREERS: 403}))
+    result = run_investigation(PLAIN_TEXT, client, saved_scraper({HOME: "nexora_home.html", CAREERS: 403}))
     assert _record(result, "opportunity").status == "unknown"
     assert result.decision == "VERIFY FIRST"
     assert client.calls == 3  # extract, domain, self-challenge: no page to observe, so no observe call
@@ -104,7 +109,7 @@ def test_blocked_careers_page_is_unknown_not_unverified():
 
 def test_javascript_only_careers_page_is_unknown():
     client = ScriptedClient(_extraction(with_fee=False), NEXORA, Observations(observations=[]))
-    result = run_investigation(FEE_TEXT, client, saved_scraper({HOME: "nexora_home.html", CAREERS: "js_careers.html"}))
+    result = run_investigation(PLAIN_TEXT, client, saved_scraper({HOME: "nexora_home.html", CAREERS: "js_careers.html"}))
     assert _record(result, "opportunity").status == "unknown"
 
 
@@ -162,7 +167,7 @@ def test_probed_careers_page_is_read_without_fetching_it_again():
         HOME: "nexora_home_no_careers_link.html",
         "https://careers.nexora.example/": "nexora_careers_with_role.html",
     })
-    result = run_investigation(FEE_TEXT, client, scraper)
+    result = run_investigation(PLAIN_TEXT, client, scraper)
     assert _record(result, "opportunity").status == "verified"
     assert result.decision == "PROCEED"
 

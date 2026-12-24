@@ -14,7 +14,7 @@ from app.evidence.freshness import check_freshness
 from app.evidence.sensitive import asks_for_credentials
 from app.evidence.status import OUTDATED_NEXT_STEP, decide
 from app.input import InputUnreadable
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.observe import Observation, Observations
 from app.investigation.pipeline import run_investigation
 from app.investigation.plan import PlanProposal
@@ -211,10 +211,8 @@ def test_post_with_several_offers_says_which_one_was_checked():
 # Links to files
 
 
-class _FileResponse(_SavedResponse):
-    def __init__(self, url, content_type):
-        super().__init__(url, "<html></html>")
-        self.headers = {"content-type": content_type}
+def _FileResponse(url, content_type):
+    return _SavedResponse(url, "<html></html>", headers={"content-type": content_type})
 
 
 @pytest.mark.parametrize(("content_type", "word"), [("application/pdf", "PDF"), ("image/png", "image"), ("application/zip", "file")])

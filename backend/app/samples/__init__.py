@@ -5,7 +5,7 @@ See spec.md > Components > Backend > app/samples/cached_case.json.
 
 from pathlib import Path
 
-from app.investigation.pipeline import InvestigationResult
+from app.investigation.result import InvestigationResult
 
 CASE_FILE = Path(__file__).parent / "cached_case.json"
 

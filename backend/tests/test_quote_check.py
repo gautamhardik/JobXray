@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from app.evidence.quotes import quote_in_text
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage, check_quotes
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction, check_quotes
 from app.investigation.pipeline import run_investigation
 from tests.helpers import ScriptedClient, saved_scraper
 

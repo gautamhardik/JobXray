@@ -183,7 +183,7 @@
       "claim_id": "official_domain",
       "claim": "Official website of Infosys: infosys.com",
       "source_type": "official_page",
-      "source_url": "https://www.infosys.com:443/",
+      "source_url": "https://www.infosys.com/",
       "excerpt": null,
       "reliability": "official",
       "observation": "Several first-party identity signals agree. ✓ Not a look-alike or hosting domain; ✓ Homepage reachable; ✓ Company identity on the site; ✓ Links stay on the same site; ✓ Careers or jobs section; ✓ About or contact information",
@@ -197,7 +197,7 @@
       "claim_id": "opportunity",
       "claim": "Remote Data Analyst Internship is offered by Infosys",
       "source_type": "official_page",
-      "source_url": "https://www.infosys.com:443/careers/",
+      "source_url": "https://www.infosys.com/careers/",
       "excerpt": null,
       "reliability": "official",
       "observation": "The official careers pages that were read do not list this opportunity.",
@@ -227,7 +227,7 @@
         "question": "Does the Infosys \"Navigate your next\" page list remote data analyst internship opportunities?",
         "kind": "alternate_official_source",
         "checked_urls": [
-          "https://www.infosys.com:443/navigate-your-next.html"
+          "https://www.infosys.com/navigate-your-next.html"
         ],
         "finding": "Nothing on the checked pages changes the assessment."
       },
@@ -235,7 +235,7 @@
         "question": "Is the ₹1,500 fee described as an optional training kit or certification course on the Infosys site?",
         "kind": "innocent_explanation",
         "checked_urls": [
-          "https://www.infosys.com:443/services/data-ai-topaz.html"
+          "https://www.infosys.com/services/data-ai-topaz.html"
         ],
         "finding": "Nothing on the checked pages changes the assessment."
       },
@@ -243,7 +243,7 @@
         "question": "Does the Infosys official site state that they never charge candidates any fees for recruitment or internships?",
         "kind": "contradicting_evidence",
         "checked_urls": [
-          "https://www.infosys.com:443/navigate-ai.html"
+          "https://www.infosys.com/navigate-ai.html"
         ],
         "finding": "Nothing on the checked pages changes the assessment."
       }

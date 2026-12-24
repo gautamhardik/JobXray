@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from app.evidence.quotes import quote_in_text
 from app.investigation.extract import CheckedExtraction
 from app.llm.llm_client import LLMClient
+from app.text import fence
 from app.web.scraper import FetchResult
 
 PROMPT = (Path(__file__).parent.parent / "prompts" / "observe.md").read_text(encoding="utf-8")
@@ -50,13 +51,10 @@ def inspectable(page: FetchResult) -> bool:
 def observe(extraction: CheckedExtraction, pages: list[FetchResult], client: LLMClient) -> CheckedObservations:
     """Pages are numbered P1, P2, ... in the order given."""
     claims = "\n".join(f"- {c.kind}: {c.value}" for c in extraction.claims)
-    blocks = "\n\n".join(
-        f'<page id="P{i}" url="{p.url}">\n{p.text[:PAGE_CHARS_FOR_MODEL]}\n</page>'
-        for i, p in enumerate(pages, start=1)
-    )
+    blocks = "\n\n".join(f"Page P{i} ({p.url}):\n{fence('page', p.text[:PAGE_CHARS_FOR_MODEL])}" for i, p in enumerate(pages, start=1))
     user = (
-        f"<claims>\nCompany: {extraction.company}\nRole: {extraction.role or 'not stated'}\n{claims}\n</claims>\n\n"
-        f"<pages>\n{blocks}\n</pages>"
+        fence("claims", f"Company: {extraction.company}\nRole: {extraction.role or 'not stated'}\n{claims}")
+        + f"\n\n{blocks}"
     )
     raw = client.structured(system=PROMPT, user=user, output_format=Observations)
     return check_observation_quotes(raw, pages)

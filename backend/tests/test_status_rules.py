@@ -4,11 +4,16 @@ from pathlib import Path
 
 from app.evidence.ledger import Ledger
 from app.evidence.status import OfficialCheck, decide, opportunity_status, top_evidence
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.pipeline import run_investigation
 from tests.helpers import ScriptedClient, saved_scraper
 
 FEE_TEXT = (Path(__file__).parent / "fixtures" / "fee_conversation.txt").read_text(encoding="utf-8")
+# The same offer without the fee or the WhatsApp group.
+PLAIN_TEXT = (
+    "Hi Priya, this is Rahul from the HR team at Nexora Technologies.\n"
+    "Congratulations! You have been shortlisted for our Business Analyst Internship (stipend ₹25,000/month)."
+)
 
 
 # Opportunity status
@@ -73,8 +78,16 @@ def test_verified_with_no_payment_is_proceed():
     assert (result.decision, result.severity) == ("PROCEED", "Low concern")
 
 
-def test_verified_but_payment_requested_is_not_proceed():
-    assert decide(payment_requested=True, opportunity="verified").decision == "VERIFY FIRST"
+def test_a_payment_is_stop_even_for_a_real_listing_and_the_reason_is_true():
+    result = decide(payment_requested=True, opportunity="verified")
+    assert result.decision == "STOP"
+    assert "could not be confirmed" not in result.rule and "copy real listings" in result.rule
+
+
+def test_an_official_contradiction_is_named_as_one():
+    result = decide(payment_requested=False, opportunity="contradiction")
+    assert result.decision == "VERIFY FIRST"
+    assert "contradicts" in result.rule
 
 
 # Top evidence
@@ -105,7 +118,8 @@ def _extraction(with_fee: bool) -> Extraction:
 
 
 def _run(extraction: Extraction):
-    return run_investigation(FEE_TEXT, ScriptedClient(extraction), saved_scraper({}))
+    text = FEE_TEXT if "payment_request" in {s.stage for s in extraction.funnel_stages} else PLAIN_TEXT
+    return run_investigation(text, ScriptedClient(extraction), saved_scraper({}))
 
 
 def test_fee_message_is_stop_with_the_fee_as_top_evidence():

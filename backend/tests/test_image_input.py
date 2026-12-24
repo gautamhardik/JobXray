@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 from app.config import MAX_IMAGE_BYTES
 from app.input import InputUnreadable
 from app.input.image import validate_image
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.pipeline import run_from_image, run_investigation
 from app.llm.llm_client import LLMClient
-from app.main import app, jobs
+from app.main import app
 from tests.helpers import ScriptedClient, saved_scraper
 
 FEE_TEXT = (Path(__file__).parent / "fixtures" / "fee_conversation.txt").read_text(encoding="utf-8")
@@ -42,9 +42,9 @@ def test_valid_png_passes_validation():
         ("data:text/plain;base64,aGVsbG8=", "PNG, JPEG, or WebP"),
         ("not a data url", "PNG, JPEG, or WebP"),
         (data_url(b"GIF89a" + b"\x00" * 10), "not a valid image"),
-        (data_url(PNG + b"\x00" * MAX_IMAGE_BYTES), "larger than 4 MB"),
+        (data_url(PNG + b"\x00" * MAX_IMAGE_BYTES), "larger than 2 MB"),
     ],
-    ids=["not-an-image-type", "not-a-data-url", "gif-bytes-labelled-png", "over-4mb"],
+    ids=["not-an-image-type", "not-a-data-url", "gif-bytes-labelled-png", "over-the-limit"],
 )
 def test_bad_or_oversized_images_are_refused_before_any_model_call(value, message):
     client = ScriptedClient(_extraction(), transcription=FEE_TEXT)
@@ -87,7 +87,7 @@ def test_image_budget_is_five_and_text_budget_is_four(monkeypatch):
         raise InputUnreadable("stop here")
 
     monkeypatch.setattr("app.investigation.pipeline.run_investigation", spy)
-    monkeypatch.setattr("app.investigation.pipeline.transcribe", lambda url, client: "text")
+    monkeypatch.setattr("app.investigation.pipeline.transcribe", lambda url, client: ("text", 0))
     with pytest.raises(InputUnreadable):
         run_from_image(data_url())
     assert seen["max_calls"] == 5
@@ -97,16 +97,10 @@ def test_image_budget_is_five_and_text_budget_is_four(monkeypatch):
 
 def test_api_accepts_exactly_one_of_text_url_image():
     client = TestClient(app)
-    response = client.post("/api/investigations", json={"url": "https://example.org/job", "image": data_url()})
+    response = client.post("/api/investigations", json={"url": "https://example.org/job", "images": [data_url()]})
     assert response.status_code == 422
-    jobs.run_inline = True
-    try:
-        started = client.post("/api/investigations", json={"image": "data:text/plain;base64,aGVsbG8="})
-        status = client.get(f"/api/investigations/{started.json()['id']}").json()
-    finally:
-        jobs.run_inline = False
-    assert status["status"] == "failed"
-    assert "PNG, JPEG, or WebP" in status["error"]
+    bad = client.post("/api/investigations", json={"images": ["data:text/plain;base64,aGVsbG8="]})
+    assert bad.status_code == 422 and "PNG, JPEG, or WebP" in bad.json()["detail"]
 
 
 class _RecordingClient(ScriptedClient):
@@ -138,3 +132,14 @@ def test_one_bad_screenshot_among_several_is_named_before_any_call():
     with pytest.raises(InputUnreadable, match="not a valid image"):
         run_from_image([data_url(), data_url(b"GIF89a" + b"\x00" * 10)], client, saved_scraper({}))
     assert client.calls == 0
+
+
+def test_when_no_image_model_answers_the_person_is_told_to_paste_the_text():
+    from app.llm.llm_client import ModelCallError
+
+    class Busy(ScriptedClient):
+        def read_image(self, *args, **kwargs):
+            raise ModelCallError("OpenRouter returned an error (503). Try again.", retryable=True)
+
+    with pytest.raises(InputUnreadable, match="paste it instead"):
+        run_from_image(data_url(), Busy(_extraction()), saved_scraper({}))

@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import samples
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.pipeline import run_investigation
-from app.main import app, explain
 from app.llm.llm_client import ModelCallError
+from app.main import app, explain
 from tests.helpers import ScriptedClient, saved_scraper
 
 

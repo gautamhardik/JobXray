@@ -5,6 +5,7 @@ See spec.md > Components > Backend > app/investigation/pipeline.py (step-status 
 """
 
 import threading
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
@@ -40,6 +41,7 @@ class Progress:
     def __init__(self, input_kind: str = "text"):
         self._lock = threading.Lock()
         self._steps = [Step(key=k, label=v) for k, v in STEP_LABELS.items()]
+        self.on_change: Callable[[list[Step]], None] | None = None  # may raise, to stop cancelled work
         self._find("read").label = READ_LABELS.get(input_kind, STEP_LABELS["read"])
 
     def _find(self, key: str) -> Step:
@@ -48,16 +50,23 @@ class Progress:
     def start(self, key: str) -> None:
         with self._lock:
             self._find(key).state = "active"
+        self._changed()
 
     def done(self, key: str, note: str | None = None) -> None:
         with self._lock:
             step = self._find(key)
             step.state, step.note = "done", note
+        self._changed()
 
     def skip(self, key: str, note: str) -> None:
         with self._lock:
             step = self._find(key)
             step.state, step.note = "skipped", note
+        self._changed()
+
+    def _changed(self) -> None:
+        if self.on_change:
+            self.on_change(self.snapshot())
 
     def snapshot(self) -> list[Step]:
         with self._lock:

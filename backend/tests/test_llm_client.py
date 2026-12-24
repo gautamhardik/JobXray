@@ -26,7 +26,9 @@ def _client(status: int, payload: dict | None = None) -> LLMClient:
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
     monkeypatch.setattr(llm_client, "OPENROUTER_API_KEY", "test-key")
-    monkeypatch.setattr(llm_client, "OPENROUTER_MODEL", "test/model:free")
+    monkeypatch.setattr(llm_client, "TEXT_MODELS", ["test/one:free", "test/two:free"])
+    monkeypatch.setattr(llm_client, "_gone", {})
+    monkeypatch.setattr(llm_client, "WAIT_SECONDS", 0)
 
 
 def test_valid_json_is_parsed():
@@ -101,13 +103,13 @@ def test_a_passing_failure_is_retried_once_without_eating_a_later_steps_call():
     assert client.max_calls - client.calls == 4 - 1  # the retry brought its own call
 
 
-def test_only_one_retry_per_investigation():
+def test_retries_per_investigation_are_limited():
     client, seen = _sequence((503, {}))
     with pytest.raises(ModelCallError):
         client.structured("system", "user", Extraction)
     with pytest.raises(ModelCallError):
         client.structured("system", "user", Extraction)
-    assert seen == [503, 503, 503]
+    assert seen == [503] * 6
 
 
 def test_the_daily_cap_is_named_and_never_retried():
