@@ -210,7 +210,7 @@ Activity mode: prior practice connected; map checked in the browser via its DOM 
 
 - Slice 2 learner check performed by the agent at the learner's request: 7 composite messages based on FTC and CyberPeace scam patterns (plus a legitimate posting and a prompt-injection attempt) in `backend/tests/fixtures/realworld/`, expected stages written before running; 7/7 matched on the live free model. Generous stage calls noted ("training kit link" counted as a training pitch).
 
-- Reasoning moved from the Claude API to OpenRouter free models (`nvidia/nemotron-3-super-120b-a12b:free` by default, configurable), with no backup provider; `claude_client.py` became `llm_client.py` — the learner chose free models during slice 2. Accepted tradeoffs: about 12 investigations a day on the free tier, possible prompt logging by free providers, and less reliable structured output.
+- Reasoning moved from another provider's API to OpenRouter free models (`nvidia/nemotron-3-super-120b-a12b:free` by default, configurable), with no backup provider; the client module became `llm_client.py` — the learner chose free models during slice 2. Accepted tradeoffs: about 12 investigations a day on the free tier, possible prompt logging by free providers, and less reliable structured output.
 - Quote check lives in `app/evidence/quotes.py`, shared by extraction and (later) page observations — the spec named the test but not the module.
 
 - Look and Feel now allows restrained CSS scan motion during an active investigation (first-screen start and progress view only), with the result and evidence static; Three.js and threeui.com rejected — learner asked for a cooler, animated feel mid-build and chose the mix option to keep the evidence calm and avoid a new dependency.

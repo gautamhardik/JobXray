@@ -274,7 +274,7 @@ JobXray/
 
 ### Learner decisions (agreed in this conversation)
 
-- Stack: Next.js frontend, FastAPI backend, Scrapling for web extraction, OpenRouter free models for reasoning (changed during the build from the Claude API). No PostgreSQL. Two-service deployment preferred.
+- Stack: Next.js frontend, FastAPI backend, Scrapling for web extraction, OpenRouter free models for reasoning (changed during the build from another provider's API). No PostgreSQL. Two-service deployment preferred.
 - Limits: 10,000 input characters; 10 official-web fetches per investigation (raised from 8 for the search fallback), 2 of them in a browser; 2 web searches; 4 model calls maximum plus one retry for a passing failure; one self-challenge round.
 - Search and browser added after the build (learner choice, "use both"): the official-site check was the main reason real jobs ended at Verify First. Search only points; identity checks and a page read decide.
 - One OpenRouter free model for all reasoning, set by `OPENROUTER_MODEL`; no backup provider (learner choice).
