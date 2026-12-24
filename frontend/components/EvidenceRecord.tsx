@@ -1,4 +1,3 @@
-// One evidence record: spec.md > Components > Frontend > components/EvidenceRecord.tsx.
 
 import type { EvidenceRecord as Record } from "@/lib/api";
 
@@ -20,7 +19,7 @@ const SOURCE_LABEL: { [key: string]: string } = {
 
 export default function EvidenceRecord({ record }: { record: Record }) {
   return (
-    <article className="evidence">
+    <article className="evidence" data-glow>
       <div className="evidence-head">
         <span className={`badge badge-${record.status}`}>{STATUS_LABEL[record.status]}</span>
         <span className="evidence-claim">{record.claim}</span>

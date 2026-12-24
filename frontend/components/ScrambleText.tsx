@@ -41,7 +41,8 @@ export default function ScrambleText({ text, className, duration = 1100 }: Props
   }, [text, duration]);
 
   return (
-    <span className={className} aria-label={text}>
+    <span className={className}>
+      <span className="sr-only">{text}</span>
       <span aria-hidden="true">{shown}</span>
     </span>
   );

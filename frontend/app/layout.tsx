@@ -1,32 +1,42 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import "@designcodeio/threeui/style.css";
+import type { Metadata, Viewport } from "next";
+import { Archivo, IBM_Plex_Mono } from "next/font/google";
+import { connection } from "next/server";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
+import Effects from "@/components/Effects";
+import Footer from "@/components/Footer";
+import Nav from "@/components/Nav";
+import SceneHost from "@/components/scene/SceneHost";
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+// One family for everything that is said, pressed narrow and heavy for headlines; a typewriter face for the evidence.
+const archivo = Archivo({ variable: "--font-archivo", subsets: ["latin"], axes: ["wdth"] });
+const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500", "600"] });
+
+const description = "Check a job or internship offer before you pay, apply, or share anything.";
 
 export const metadata: Metadata = {
-  title: "JobXray",
-  description: "Investigate a job or internship offer before you pay, apply, or share anything.",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000")),
+  title: { default: "JobXray: X-ray the job before you apply", template: "%s · JobXray" },
+  description,
+  openGraph: { title: "JobXray", description, type: "website", siteName: "JobXray" },
+  twitter: { card: "summary_large_image", title: "JobXray", description },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = { themeColor: "#e3d6fe", colorScheme: "light" };
+
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  await connection(); // rendered per request, so every script carries that request's one-time code (middleware.ts)
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
+    <html lang="en" className={`${archivo.variable} ${plexMono.variable}`}>
       <body>
+        <a className="skip" href="#main">
+          Skip to content
+        </a>
+        <SceneHost />
+        <Nav />
         {children}
+        <Footer />
+        <Effects />
       </body>
     </html>
   );
