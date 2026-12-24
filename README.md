@@ -23,9 +23,11 @@ Fake job and internship offers work because they look ordinary. JobXray reads wh
 
 ## See it work
 
-<p align="center">
-  <img src="docs/assets/demo.gif" alt="A pointer reveals the risky lines of an offer letter like an X-ray, then the built-in example ends in a STOP with quoted evidence" width="100%">
-</p>
+
+
+https://github.com/user-attachments/assets/d4632496-1b53-40e8-ad59-8dd2d5e87c76
+
+
 <p align="center"><sub>Recorded on the live site with its built-in example, slightly sped up. A new check takes about one to two minutes.</sub></p>
 
 ## Three answers
