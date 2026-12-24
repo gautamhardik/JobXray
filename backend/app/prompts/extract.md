@@ -17,7 +17,8 @@ Extract:
    - `posted_date`: when the post or message was published. Give `value` as an ISO date (YYYY-MM-DD) if the text states a full date; otherwise copy the age as written (for example "3 weeks ago", "2mo", "3y").
    - `deadline`: the last date to apply or register. Give `value` as an ISO date (YYYY-MM-DD) if the text states the year; otherwise copy it as written.
    - `eligible_batch`: graduating years or batches the opportunity is open to. Give `value` as the years only, comma-separated (for example "2025, 2026").
-   - `other`: any other specific, checkable claim (location, duration, selection status)
+   - `location`: the city or place of work, as written
+   - `other`: any other specific, checkable claim (duration, selection status)
 4. **funnel_stages**: which of these recruitment-funnel stages appear in the text. Include a stage only if the text actually shows it:
    - `opportunity`: a job or internship is offered or announced
    - `recruiter_contact`: a recruiter or company representative contacts the candidate directly
@@ -28,4 +29,6 @@ Extract:
 
 5. **several_opportunities**: true if the text lists several different companies or jobs (for example a post sharing many openings). Then extract only the first one listed.
 
-For every claim and every stage, `excerpt` must be copied **exactly** from the pasted text: the shortest passage (one sentence or less) that shows it. Do not paraphrase, translate, or correct spelling. If you cannot quote it exactly, leave it out.
+For every claim and every stage, `excerpt` must be copied **exactly** from the pasted text: the shortest passage (one sentence or less) that shows it. Do not paraphrase, translate, or correct spelling. If you cannot quote it exactly, leave it out. The excerpt for `company` and `role` must contain that name.
+
+The text may be in English, Hindi, or Hindi written in Latin letters. Parts such as `[phone number removed]` were removed for privacy; copy them as they are if they fall inside an excerpt.

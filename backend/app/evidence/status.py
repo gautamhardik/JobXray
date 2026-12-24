@@ -69,6 +69,10 @@ NO_SITE_NEXT_STEP = (
     "look up the company's LinkedIn page and, in India, the MCA company register (mca.gov.in), and ask "
     "for an offer letter from a company email address before you pay or share anything."
 )
+CONTRADICTED_NEXT_STEP = (
+    "Do not go ahead on this message alone. Ask the company through its official website whether this opening "
+    "exists, and do not pay or share anything until it says yes."
+)
 OUTDATED_NEXT_STEP = (
     "This post may be outdated. Check the company's official careers page to confirm the opening is "
     "still there before you apply or share anything."
@@ -90,27 +94,35 @@ def decide(
     cautions are plain sentences (an outdated post, a personal email, a form link,
     documents asked for); any one of them holds back a Proceed but never causes a Stop.
     """
-    cautions = list(cautions or [])
+    cautions = list(dict.fromkeys(cautions or []))
     if task_scheme and opportunity == "verified":
         cautions.append("The work is paid simple online tasks (likes, ratings, reviews).")
     if credentials_requested:
         decision, rule = "STOP", "A one-time password, PIN, card details or a password is requested; no genuine hiring process needs these."
-    elif task_scheme and opportunity != "verified":
-        decision, rule = "STOP", "Being paid for simple online tasks (likes, ratings, reviews) is a known scam pattern, and the opportunity is not verified by an official source."
     elif direct_contradiction_on_payment_or_identity:
         decision, rule = "STOP", "An official source directly contradicts a payment or identity claim."
-    elif payment_requested and opportunity != "verified":
+    elif payment_requested and opportunity == "verified":
+        decision, rule = "STOP", (
+            "You are asked to pay. The role is listed by the company, but scammers copy real listings, and a genuine employer does not charge candidates."
+        )
+    elif payment_requested:
         decision, rule = "STOP", "A payment is requested and the opportunity is not verified by an official source."
-    elif opportunity == "verified" and not payment_requested and not cautions:
+    elif task_scheme and opportunity != "verified":
+        decision, rule = "STOP", "Being paid for simple online tasks (likes, ratings, reviews) is a known scam pattern, and the opportunity is not verified by an official source."
+    elif opportunity == "contradiction":
+        decision, rule = "VERIFY FIRST", "The company's own website contradicts this opportunity."
+    elif opportunity == "verified" and not cautions:
         decision, rule = "PROCEED", "An official source confirms the opportunity, with no payment request."
-    elif opportunity == "verified" and not payment_requested:
+    elif opportunity == "verified":
         decision, rule = "VERIFY FIRST", "An official source lists the opportunity, but something needs checking first."
     else:
         decision, rule = "VERIFY FIRST", "The opportunity could not be confirmed by an official source."
     if decision != "STOP" and cautions:
         rule = f"{rule} {' '.join(cautions)}"
     next_step = NEXT_STEP[decision]
-    if decision == "VERIFY FIRST" and outdated:
+    if decision == "VERIFY FIRST" and opportunity == "contradiction":
+        next_step = CONTRADICTED_NEXT_STEP
+    elif decision == "VERIFY FIRST" and outdated:
         next_step = OUTDATED_NEXT_STEP
     elif decision == "VERIFY FIRST" and no_official_site:
         next_step = NO_SITE_NEXT_STEP
@@ -122,15 +134,15 @@ def _weight(record: EvidenceRecord) -> int:
         return 0
     if record.claim_id in ("payment", "freshness"):
         return 1
-    if record.claim_id in ("channel", "sensitive_request"):
-        return 2
     if record.claim_id == "opportunity":
         return 2
-    if record.status in ("unverified", "unknown"):
+    if record.claim_id in ("channel", "sensitive_request", "chat", "company_check", "no_interview", "money_mentioned", "code_mentioned"):
         return 3
-    if record.status == "verified":
+    if record.status in ("unverified", "unknown"):
         return 4
-    return 5  # other facts from the pasted text
+    if record.status == "verified":
+        return 5
+    return 6  # other facts from the pasted text
 
 
 def top_evidence(records: list[EvidenceRecord], decision: Decision, limit: int = 3) -> list[EvidenceRecord]:

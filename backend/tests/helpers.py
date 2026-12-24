@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from app.investigation.challenge import ChallengePlan
 from app.investigation.plan import PlanProposal
 from app.llm.llm_client import LLMClient
+from app.web.fetch import RawResponse
 from app.web.scraper import FetchResult, Scraper, _result
 from app.web.search import Search, SearchAnswer, SearchBudgetExceeded
 
@@ -40,28 +41,11 @@ class ScriptedClient(LLMClient):
         return self.answers[output_format].model_copy(deep=True)
 
 
-class _SavedResponse:
-    """Just enough of a Scrapling response for scraper._result, built from saved HTML."""
-
-    def __init__(self, url: str, html: str, status: int = 200):
-        from scrapling.parser import Selector
-
-        self._page = Selector(html, url=url)
-        self.url = url
-        self.status = status
-        self.headers = {}
-
-    def css(self, selector):
-        return self._page.css(selector)
-
-    def urljoin(self, href):
-        return self._page.urljoin(href)
-
-    def get_all_text(self, **kwargs):
-        return self._page.get_all_text(**kwargs)
+def _SavedResponse(url: str, html: str, status: int = 200, headers: dict[str, str] | None = None) -> RawResponse:
+    return RawResponse(url, status, headers or {}, html.encode("utf-8"))
 
 
-def saved_scraper(routes: dict[str, str | int], max_fetches: int = 10, rendered: dict[str, str] | None = None) -> Scraper:
+def saved_scraper(routes: dict[str, str | int], max_fetches: int = 14, rendered: dict[str, str] | None = None) -> Scraper:
     """routes maps a URL to a fixture file name under tests/fixtures/pages, or to an HTTP status.
     rendered maps a URL to the fixture a browser would see after JavaScript runs (no browser is started)."""
 

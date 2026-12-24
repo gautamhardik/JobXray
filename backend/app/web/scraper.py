@@ -1,37 +1,30 @@
-"""Scrapling wrapper: fetch a page, keep its readable text and links, never raise on failure.
+"""Fetch a page, keep its readable text and links, never raise on failure.
 
-Every fetch counts against the per-investigation budget (MAX_FETCHES), and every
-hop is checked so JobXray never fetches private or internal addresses.
-See spec.md > Components > Backend > app/web/scraper.py.
-
-Scrapling 0.4.15 API used (checked against the installed package):
-`Fetcher.get(url, timeout=, retries=, follow_redirects=)` returns a response with
-`.status`, `.url`, `.headers`, `.css(selector)` (elements with `.attrib` / `.text`),
-`.urljoin(href)` and `.get_all_text(strip=True)`. Network failures raise
-`curl_cffi` exceptions.
+Every fetch counts against the per-investigation budget (MAX_FETCHES) and the
+investigation's clock. Address checks and size limits are in app/web/fetch.py.
 """
 
-import ipaddress
-import socket
+import json
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin
 
 from pydantic import BaseModel, Field
 
 from app.config import MAX_FETCHES, MAX_RENDERED_FETCHES, RENDER_PAGES
+from app.limits import Deadline
+from app.web import fetch
+from app.web.fetch import RawResponse, Refused, TooLarge, is_public_url
+from app.web.page import parse, tidy_url
 
-PAGE_TEXT_LIMIT = 20_000
-TIMEOUT_SECONDS = 20
+PAGE_TEXT_LIMIT = 40_000
 MAX_REDIRECTS = 4
-RENDER_WAIT_MS = 3000
-RENDER_TIMEOUT_MS = 15_000
 WEB_PAGE_TYPES = ("html", "text/plain", "xml")
 
 
 class FetchBudgetExceeded(Exception):
-    """Raised instead of a fetch that would exceed MAX_FETCHES."""
+    """Raised instead of a fetch that would exceed the budget or the clock."""
 
 
 class PageLink(BaseModel):
@@ -51,188 +44,123 @@ class FetchResult(BaseModel):
     fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-def is_public_url(url: str) -> tuple[bool, str]:
-    """Only http(s) URLs whose host resolves exclusively to public addresses."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https"):
-        return False, "Only http and https links can be checked."
-    host = parts.hostname
-    if not host:
-        return False, "The link has no host name."
-    try:
-        infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80))
-    except socket.gaierror:
-        return False, "The site's address could not be found."
-    for info in infos:
-        address = ipaddress.ip_address(info[4][0])
-        if not address.is_global:
-            return False, "That address points to a private or internal network, so JobXray will not fetch it."
-    return True, ""
+def _render(url: str) -> RawResponse:
+    from app.web.browser import render
 
-
-def _scrapling_get(url: str) -> Any:
-    from scrapling.fetchers import Fetcher
-
-    return Fetcher.get(url, timeout=TIMEOUT_SECONDS, retries=1, follow_redirects=False)
-
-
-def _public_requests_only(page: Any) -> None:
-    """Inside the browser, every request (redirects, scripts, XHR) must go to a public address too."""
-    verdicts: dict[str, bool] = {}
-
-    def handle(route: Any) -> None:
-        url = route.request.url
-        scheme = urlsplit(url).scheme
-        if scheme in ("data", "blob"):
-            return route.continue_()
-        host = urlsplit(url).hostname or ""
-        if host not in verdicts:
-            verdicts[host] = scheme in ("http", "https") and is_public_url(url)[0]
-        return route.continue_() if verdicts[host] else route.abort()
-
-    page.route("**/*", handle)
-
-
-def _scrapling_render(url: str) -> Any:
-    """The page after its JavaScript has run, read in headless Chromium (Scrapling's DynamicFetcher)."""
-    from scrapling.fetchers import DynamicFetcher
-
-    return DynamicFetcher.fetch(
-        url,
-        headless=True,
-        network_idle=False,  # tracker-heavy sites never go idle; a short fixed wait is enough
-        load_dom=False,  # measured: same text, about 8 s faster than waiting for every script
-        wait=RENDER_WAIT_MS,
-        disable_resources=True,  # no images, fonts or media: faster, same text
-        timeout=RENDER_TIMEOUT_MS,
-        page_setup=_public_requests_only,
-    )
+    return render(url)
 
 
 class Scraper:
-    """One instance per investigation, so the fetch counter is per investigation."""
+    """One instance per investigation, so the counters are per investigation."""
 
     def __init__(
         self,
         max_fetches: int = MAX_FETCHES,
-        get: Callable[[str], Any] = _scrapling_get,
+        get: Callable[[str], RawResponse] | None = None,
         guard: Callable[[str], tuple[bool, str]] = is_public_url,
-        render: Callable[[str], Any] | None | str = "default",
+        render: Callable[[str], RawResponse] | None | str = "default",
         max_rendered: int = MAX_RENDERED_FETCHES,
+        robots: Callable[[str], bool] | None = None,
+        deadline: Deadline | None = None,
     ):
         self.max_fetches = max_fetches
         self.fetches = 0
         self.rendered = 0
         self.max_rendered = max_rendered
-        self._get = get
+        self.deadline = deadline
+        self._live = get is None
+        self._get = get or fetch.request
         self._guard = guard
+        self._robots = robots or (fetch.robots_allow if get is None else lambda url: True)
         # Looked up when called, so tests can swap the real browser out.
-        self._render = (lambda url: _scrapling_render(url)) if render == "default" and RENDER_PAGES else (None if render == "default" else render)
+        self._render = (lambda url: _render(url)) if render == "default" and RENDER_PAGES else (None if render == "default" else render)
+
+    @property
+    def remaining(self) -> int:
+        return 0 if self.deadline and self.deadline.passed else self.max_fetches - self.fetches
 
     @property
     def can_render(self) -> bool:
         return self._render is not None and self.rendered < self.max_rendered and self.remaining > 0
 
+    def _spend(self) -> None:
+        if self.remaining <= 0:
+            raise FetchBudgetExceeded(f"Fetch budget of {self.max_fetches} or the time limit reached.")
+        self.fetches += 1
+
     def fetch_rendered(self, url: str) -> FetchResult:
-        """Read a page in a real browser, for pages that only show their text after JavaScript runs.
-        Counts against the fetch budget and against MAX_RENDERED_FETCHES."""
+        """Read a page in a real browser. Counts against both budgets."""
         if not self.can_render:
             raise FetchBudgetExceeded("Browser-fetch budget reached.")
-        self.fetches += 1
+        self._spend()
         self.rendered += 1
         allowed, reason = self._guard(url)
         if not allowed:
-            return FetchResult(requested_url=url, url=url, ok=False, failure=reason)
+            return _failed(url, url, reason)
         try:
             response = self._render(url)
         except Exception:  # browser launch, navigation timeout, crash
-            return FetchResult(requested_url=url, url=url, ok=False, failure="The page could not be opened in the browser.")
-        final = str(getattr(response, "url", "") or url)
-        allowed, reason = self._guard(final)
+            return _failed(url, url, "The page could not be opened in the browser.")
+        allowed, reason = self._guard(response.url or url)
         if not allowed:
-            return FetchResult(requested_url=url, url=final, ok=False, failure=reason)
-        return _result(url, final, response)
+            return _failed(url, response.url, reason)
+        return _result(url, response.url or url, response)
 
-    @property
-    def remaining(self) -> int:
-        return self.max_fetches - self.fetches
-
-    def fetch(self, url: str) -> FetchResult:
-        if self.fetches >= self.max_fetches:
-            raise FetchBudgetExceeded(f"Fetch budget of {self.max_fetches} reached.")
-        self.fetches += 1
-
+    def fetch(self, url: str, from_person: bool = False) -> FetchResult:
+        """from_person: the person pasted this very link, so it is their request and robots.txt does not apply."""
+        self._spend()
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             allowed, reason = self._guard(current)
             if not allowed:
-                return FetchResult(requested_url=url, url=current, ok=False, failure=reason)
+                return _failed(url, current, reason)
+            if not from_person and not self._robots(current):
+                return _failed(url, current, "The site asks automated readers not to open this page.")
             try:
                 response = self._get(current)
-            except Exception:  # curl_cffi DNS, TLS, timeout, connection errors
-                return FetchResult(requested_url=url, url=current, ok=False, failure="The page could not be reached.")
-
-            status = getattr(response, "status", None)
-            if status in (301, 302, 303, 307, 308):
-                location = (getattr(response, "headers", {}) or {}).get("location")
-                if not location:
-                    break
-                current = response.urljoin(location)
+            except Refused as refused:
+                return _failed(url, current, str(refused))
+            except TooLarge:
+                return _failed(url, current, "The page is too large to read.")
+            except Exception:  # DNS, TLS, timeout, connection errors
+                return _failed(url, current, "The page could not be reached.")
+            if response.status in (301, 302, 303, 307, 308) and response.headers.get("location"):
+                try:
+                    current = tidy_url(urljoin(current, response.headers["location"]))
+                except ValueError:
+                    return _failed(url, current, "The page redirected to an address that is not valid.")
                 continue
             return _result(url, current, response)
+        return _failed(url, current, "The page redirected too many times.")
 
-        return FetchResult(requested_url=url, url=current, ok=False, failure="The page redirected too many times.")
+    def fetch_json(self, url: str, body: dict | None = None) -> Any | None:
+        """A public jobs API, or None when it does not answer. Counts as a fetch."""
+        self._spend()
+        if not self._live or not self._guard(url)[0]:
+            return None
+        try:
+            headers = {"Accept": "application/json", **({"Content-Type": "application/json"} if body is not None else {})}
+            response = fetch.request(
+                url, "GET" if body is None else "POST", headers, None if body is None else json.dumps(body).encode(), fetch.MAX_JSON_BYTES
+            )
+            return json.loads(response.body) if response.status == 200 else None
+        except Exception:
+            return None
 
 
-def _result(requested: str, url: str, response: Any) -> FetchResult:
-    status = response.status
-    if status is None or status >= 400:
-        return FetchResult(
-            requested_url=requested,
-            url=url,
-            ok=False,
-            status=status,
-            failure=f"The site refused or blocked the request (HTTP {status}).",
-        )
+def _failed(requested: str, url: str, failure: str, status: int | None = None) -> FetchResult:
+    return FetchResult(requested_url=requested, url=url, ok=False, status=status, failure=failure)
 
-    content_type = str((getattr(response, "headers", {}) or {}).get("content-type") or "").lower()
+
+def _result(requested: str, url: str, response: RawResponse) -> FetchResult:
+    if response.status >= 300:
+        return _failed(requested, url, f"The site refused or blocked the request (HTTP {response.status}).", response.status)
+    content_type = response.headers.get("content-type", "").lower()
     if content_type and not any(t in content_type for t in WEB_PAGE_TYPES):
         kind = "a PDF" if "pdf" in content_type else "an image" if content_type.startswith("image/") else "a file"
-        return FetchResult(
-            requested_url=requested,
-            url=url,
-            ok=False,
-            status=status,
-            failure=f"The link opens {kind}, not a web page.",
-        )
-    try:
-        return _parsed(requested, url, response)
-    except (UnicodeDecodeError, ValueError):  # bytes that are not really HTML
-        return FetchResult(requested_url=requested, url=url, ok=False, status=status, failure="The page's content could not be read as text.")
-
-
-def _parsed(requested: str, url: str, response: Any) -> FetchResult:
-    status = response.status
-    titles = response.css("title")
-    links: list[PageLink] = []
-    seen: set[str] = set()
-    for element in response.css("a"):
-        href = (element.attrib.get("href") or "").strip()
-        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
-            continue
-        absolute = response.urljoin(href)
-        if absolute in seen:
-            continue
-        seen.add(absolute)
-        text = " ".join(str(element.get_all_text(strip=True)).split())[:120]
-        links.append(PageLink(url=absolute, text=text))
-
+        return _failed(requested, url, f"The link opens {kind}, not a web page.", response.status)
+    title, text, links = parse(fetch.decode(response), url)
     return FetchResult(
-        requested_url=requested,
-        url=url,
-        ok=True,
-        status=status,
-        title=" ".join(str(titles[0].text).split()) if titles else None,
-        text=str(response.get_all_text(strip=True))[:PAGE_TEXT_LIMIT],
-        links=links,
+        requested_url=requested, url=tidy_url(url), ok=True, status=response.status, title=title,
+        text=text[:PAGE_TEXT_LIMIT], links=[PageLink(url=u, text=t) for u, t in links],
     )

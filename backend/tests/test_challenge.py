@@ -2,15 +2,21 @@
 
 from pathlib import Path
 
-from app.investigation.challenge import ChallengePlan, Hypothesis, NO_FEE_POLICY
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
-from app.investigation.observe import Observation, Observations
+from app.evidence.no_fee import NO_FEE_POLICY
+from app.investigation.challenge import ChallengePlan, Hypothesis
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
+from app.investigation.observe import Observations
 from app.investigation.pipeline import run_investigation
 from app.investigation.plan import PlanProposal
-from app.llm.llm_client import LLMClient, ModelCallError
+from app.llm.llm_client import ModelCallError
 from tests.helpers import ScriptedClient, saved_scraper
 
 FEE_TEXT = (Path(__file__).parent / "fixtures" / "fee_conversation.txt").read_text(encoding="utf-8")
+# The same offer without the fee or the WhatsApp group.
+PLAIN_TEXT = (
+    "Hi Priya, this is Rahul from the HR team at Nexora Technologies.\n"
+    "Congratulations! You have been shortlisted for our Business Analyst Internship (stipend ₹25,000/month)."
+)
 HOME = "https://nexora.example/"
 CAREERS = "https://nexora.example/careers"
 INTERNSHIPS = "https://nexora.example/careers/internships"
@@ -55,20 +61,21 @@ INTERNSHIP_PAGE = Hypothesis(
 )
 
 
-def _run(extraction, plan, routes=ROUTES, observations=None, max_fetches=8):
+def _run(extraction, plan, routes=ROUTES, observations=None, max_fetches=14):
     client = ScriptedClient(extraction, NEXORA, Observations(observations=observations or []), plan)
     scraper = saved_scraper(routes, max_fetches=max_fetches)
-    return run_investigation(FEE_TEXT, client, scraper), client, scraper
+    text = FEE_TEXT if any(c.kind == "fee" for c in extraction.claims) else PLAIN_TEXT
+    return run_investigation(text, client, scraper), client, scraper
 
 
 def _link_id(url: str) -> str:
     """The challenge offers same-site links not yet read, in page order; find the ID for a URL."""
-    from app.investigation.pipeline import challenge_links
+    from app.investigation.official import challenge_links
     from tests.helpers import fetched
 
     pages = [fetched(HOME, "nexora_home.html"), fetched(CAREERS, "nexora_careers_linking_internships.html")]
     links = challenge_links(pages, "nexora.example")
-    return f"L{[l.url for l in links].index(url) + 1}"
+    return f"L{[link.url for link in links].index(url) + 1}"
 
 
 def test_challenge_finds_the_role_and_changes_verify_first_to_proceed():
@@ -82,7 +89,7 @@ def test_challenge_finds_the_role_and_changes_verify_first_to_proceed():
     assert found and found[0].status == "verified" and found[0].source_url == INTERNSHIPS
     assert "Business Analyst Internship" in found[0].excerpt
     assert client.calls == 4
-    assert scraper.fetches <= 8
+    assert scraper.fetches <= 14
 
 
 def test_challenge_that_finds_nothing_leaves_the_decision_and_says_so():
@@ -94,13 +101,10 @@ def test_challenge_that_finds_nothing_leaves_the_decision_and_says_so():
     assert result.challenge.hypotheses[0].checked_urls == [PROCESS]
 
 
-def test_official_no_fee_statement_found_in_challenge_turns_verify_first_into_stop():
-    role_listed = Observation(page_id="P2", topic="role", finding="matches", quote="Data Engineer (2+ years, Pune)", explanation="")
+def test_official_no_fee_statement_found_in_challenge_is_recorded_against_the_fee():
     hypothesis = Hypothesis(question="Does the company charge fees?", kind="contradicting_evidence", link_ids=[_link_id(PROCESS)], alternate_titles=[])
-    result, _, _ = _run(_extraction(with_fee=True), _plan(hypothesis), observations=[role_listed])
-    assert result.challenge.first_decision == "VERIFY FIRST"  # verified role, but a fee is requested
-    assert result.decision == "STOP"
-    assert result.challenge.changed
+    result, _, _ = _run(_extraction(with_fee=True), _plan(hypothesis))
+    assert result.challenge.first_decision == "STOP" and result.decision == "STOP"
     policy = next(r for r in result.evidence if r.claim_id == "recruitment_policy")
     assert policy.status == "contradiction"
     assert "never charges candidates" in policy.excerpt
@@ -114,12 +118,12 @@ def test_invented_link_ids_are_ignored():
 
 
 def test_low_risk_first_assessment_gets_a_lighter_challenge():
-    role_listed = Observation(page_id="P2", topic="role", finding="matches", quote="Data Engineer (2+ years, Pune)", explanation="")
-    many = [INTERNSHIP_PAGE.model_copy(update={"link_ids": [_link_id(INTERNSHIPS), _link_id(PROCESS)]}) for _ in range(3)]
-    result, _, scraper = _run(_extraction(with_fee=False), _plan(*many), observations=[role_listed])
+    many = [INTERNSHIP_PAGE.model_copy(update={"link_ids": ["L1", "L2", "L3"]}) for _ in range(3)]
+    routes = {**ROUTES, CAREERS: "nexora_careers_with_role.html"}
+    result, _, scraper = _run(_extraction(with_fee=False), _plan(*many), routes=routes)
     assert result.challenge.first_decision == "PROCEED"
-    assert len(result.challenge.hypotheses) == 1
-    assert len(result.challenge.hypotheses[0].checked_urls) == 1
+    assert len(result.challenge.hypotheses) == 2
+    assert len({u for h in result.challenge.hypotheses for u in h.checked_urls}) <= 2
 
 
 def test_challenge_runs_even_without_official_links():

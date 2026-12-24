@@ -11,13 +11,14 @@ See spec.md > Components > Backend > app/investigation/lookup.py.
 """
 
 import re
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from app.evidence.channels import JOB_PLATFORMS
+from app.evidence.roles import role_in, role_words
 from app.investigation.observe import inspectable
-from app.investigation.plan import ATS_HOSTS, HOSTING_PLATFORMS, DomainCheck, _company_tokens, _same_site, check_domain, clean_domain, registrable
+from app.investigation.plan import DomainCheck, _company_tokens, check_domain, clean_domain
+from app.web import reputation
+from app.web.domains import HOSTING_PLATFORMS, JOB_PLATFORMS, on_domain, registrable, same_company
 from app.web.scraper import FetchBudgetExceeded, FetchResult, Scraper
 from app.web.search import Search, SearchBudgetExceeded
 
@@ -27,11 +28,6 @@ NOT_A_COMPANY_SITE = (
     "wikipedia.org", "ambitionbox.com", "crunchbase.com", "zaubacorp.com", "tofler.in", "justdial.com",
     "quora.com", "reddit.com", "medium.com", "bloomberg.com", "zoominfo.com", "economictimes.indiatimes.com",
 )
-GENERIC_ROLE_WORDS = {
-    "intern", "interns", "internship", "internships", "trainee", "job", "jobs", "opening", "openings", "vacancy",
-    "fresher", "freshers", "remote", "wfh", "part", "time", "full", "work", "from", "home", "the", "a", "an",
-    "of", "for", "and", "in", "at", "program", "programme", "role", "position",
-}
 MAX_DOMAIN_CANDIDATES = 2
 MAX_LISTING_PAGES = 2
 
@@ -41,6 +37,7 @@ class ListingFinding(BaseModel):
     url: str
     excerpt: str | None = None
     observation: str
+    page_text: str = ""  # what the listing says, for the location check
 
 
 def _acronym(company: str) -> str:
@@ -61,7 +58,7 @@ def domain_candidates(answer, company: str, tried: str | None) -> list[str]:
     out: list[str] = []
     for url in urls:
         host = clean_domain(url)
-        if not host or any(host == d or host.endswith(f".{d}") for d in NOT_A_COMPANY_SITE):
+        if not host or on_domain(host, NOT_A_COMPANY_SITE):
             continue
         base = registrable(host)
         if base in seen or not _names_company(host, company):
@@ -71,7 +68,7 @@ def domain_candidates(answer, company: str, tried: str | None) -> list[str]:
     return out[:MAX_DOMAIN_CANDIDATES]
 
 
-def discover_domain(company: str, tried: str | None, scraper: Scraper, search: Search) -> DomainCheck | None:
+def discover_domain(company: str, tried: str | None, scraper: Scraper, search: Search, message_domains: set[str] = frozenset()) -> DomainCheck | None:
     """An established official domain found through search, or None."""
     try:
         answer = search.search(f"\"{company}\" official website")  # quoted: exact name, not a lookalike word
@@ -81,34 +78,14 @@ def discover_domain(company: str, tried: str | None, scraper: Scraper, search: S
         return None
     for host in domain_candidates(answer, company, tried):
         try:
-            check = check_domain(host, company, scraper)
+            vouch = reputation.look_up(company, host)
+            if not vouch.independent and answer.website and registrable(clean_domain(answer.website) or "") == host:
+                vouch = vouch.model_copy(update={"independent": True, "source": "Google's company panel"})
+            check = check_domain(host, company, scraper, vouch, host in message_domains)
         except FetchBudgetExceeded:
             return None
         if check.established:
             return check
-    return None
-
-
-def role_words(role: str) -> list[str]:
-    words = [w for w in re.findall(r"[a-z0-9]+", role.lower()) if w not in GENERIC_ROLE_WORDS]
-    return words
-
-
-def _word_pattern(word: str) -> str:
-    """Long words match by stem, so "Development" finds "Developer" and "Engineering" finds "Engineer"."""
-    return rf"\b{re.escape(word[:5])}\w*" if len(word) >= 6 else rf"\b{re.escape(word)}\b"
-
-
-def role_in(role: str, text: str) -> str | None:
-    """The line where every significant word of the role appears (and "intern" too, for internships)."""
-    words = role_words(role)
-    if not words:
-        return None
-    wants_intern = bool(re.search(r"\bintern", role, re.I))
-    for line in text.splitlines():
-        low = line.casefold()
-        if all(re.search(_word_pattern(w), low) for w in words) and (not wants_intern or "intern" in low):
-            return line.strip()[:200]
     return None
 
 
@@ -134,20 +111,21 @@ def find_listing(role: str, domain: str, scraper: Scraper, search: Search) -> Li
         return None
     hits = [
         r for r in answer.results
-        if (_same_site(r.url, domain) or any((urlsplit(r.url).hostname or "").endswith(a) for a in ATS_HOSTS))
-        and role_in(role, f"{r.title}\n{r.snippet}")
+        if same_company(r.url, domain) and role_in(role, f"{r.title}\n{r.snippet}")
     ]
     seen_only: str | None = None
     for hit in hits[:MAX_LISTING_PAGES]:
         page = _read(hit.url, scraper)
         if page is None:
             break
-        passage = role_in(role, page.text) if page.ok else None
+        # A result that redirects somewhere else is not a page of the official site.
+        passage = role_in(role, page.text) if page.ok and same_company(page.url, domain) else None
         if passage:
             return ListingFinding(
                 verified=True,
                 url=page.url,
                 excerpt=passage,
+                page_text=page.text,
                 observation="Found through a web search of the official site, then confirmed by reading the page.",
             )
         seen_only = seen_only or hit.url

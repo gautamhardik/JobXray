@@ -7,7 +7,7 @@ post is not a scam signal; it holds back a Proceed and changes the advice.
 """
 
 import re
-from datetime import date, timedelta
+from datetime import date
 
 from pydantic import BaseModel
 
@@ -22,6 +22,7 @@ UNITS = {
 LONG_AGE = re.compile(r"\b(\d+|an?)\s+(minute|min|hour|hr|day|week|wk|month|year|yr)s?\s+ago\b", re.I)
 AGE_LABEL = re.compile(r"^((re)?posted|active)?\s*(\d+|an?)\s+(minute|min|hour|hr|day|week|wk|month|year|yr)s?\s+ago\.?$", re.I)
 SHORT_AGE_LINE = re.compile(r"^(\d{1,2})\s?(mo|yr|y|w|d|h|m)\b(\s*[•·].*)?$", re.I)
+NOT_AN_AGE = re.compile(r"\b(?:experience|exp|duration|tenure|pay|salary|stipend|ctc|bond|notice|contract|period|shift|age)\b\W*$", re.I)
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1
 )}
@@ -43,7 +44,10 @@ def _date(text: str) -> date | None:
         if m := NUMERIC.search(text):
             if m.group(1):
                 return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            return date(int(m.group(6)), int(m.group(5)), int(m.group(4)))
+            day, month = int(m.group(4)), int(m.group(5))
+            if month > 12 >= day:  # 12/31/2025 can only be month first
+                day, month = month, day
+            return date(int(m.group(6)), month, day)
         if (m := DAY_MONTH_YEAR.search(text)) and m.group(2).lower() in MONTHS:
             return date(int(m.group(3)), MONTHS[m.group(2).lower()], int(m.group(1)))
         if (m := MONTH_DAY_YEAR.search(text)) and m.group(1).lower() in MONTHS:
@@ -73,16 +77,23 @@ def _ago(days: int) -> str:
     return f"{days} days"
 
 
+def _claimed_date(claim) -> date | None:
+    """The date as quoted. The model's own reading is used only if its year is really in the quote."""
+    quoted = _date(claim.excerpt)
+    read = _date(claim.value)
+    return quoted or (read if read and str(read.year) in claim.excerpt else None)
+
+
 def check_freshness(claims, source_text: str, today: date | None = None) -> FreshnessFinding | None:
     """The strongest sign that the post is outdated or closed, or None when nothing says so."""
     today = today or date.today()
 
     closed = CLOSED.search(source_text)
     if closed:
-        line = next((l.strip() for l in source_text.splitlines() if closed.group(0).lower() in l.lower()), closed.group(0))
+        line = next((row.strip() for row in source_text.splitlines() if closed.group(0).lower() in row.lower()), closed.group(0))
         return FreshnessFinding(observation="The post says it is no longer accepting applications.", excerpt=line[:200], closed=True)
 
-    deadlines = [(c, _date(c.value) or _date(c.excerpt)) for c in claims if c.kind == "deadline"]
+    deadlines = [(c, _claimed_date(c)) for c in claims if c.kind == "deadline"]
     deadlines = [(c, d) for c, d in deadlines if d]
     if deadlines and all(d < today for _, d in deadlines):
         claim, last = max(deadlines, key=lambda x: x[1])
@@ -96,12 +107,15 @@ def check_freshness(claims, source_text: str, today: date | None = None) -> Fres
     for claim in claims:
         if claim.kind != "posted_date":
             continue
-        posted = _date(claim.value) or _date(claim.excerpt)
-        days = (today - posted).days if posted else _age_days(claim.value) or _age_days(claim.excerpt)
-        if days is not None:
+        posted = _claimed_date(claim)
+        days = (today - posted).days if posted else next((a for a in (_age_days(claim.excerpt), _age_days(claim.value)) if a is not None), None)
+        if days is not None and days >= -1:  # a date in the future says nothing about age
             ages.append((days, claim.excerpt))
-    for line in source_text.splitlines()[:80]:  # a page's own age label sits near the top
-        line = line.strip()
+    lines = [line.strip() for line in source_text.splitlines()[:80]]  # a page's own age label sits near the top
+    for number, line in enumerate(lines):
+        before = lines[number - 1] if number else ""
+        if SHORT_AGE_LINE.match(line) and NOT_AN_AGE.search(before):  # "Experience" / "8 y"
+            continue
         if (AGE_LABEL.match(line) or SHORT_AGE_LINE.match(line)) and (days := _age_days(line)) is not None:
             ages.append((days, line))
     if ages:

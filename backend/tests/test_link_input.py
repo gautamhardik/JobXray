@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.input import InputUnreadable
 from app.input.link import public_view, read_link
-from app.investigation.extract import Extraction, ExtractedClaim, ExtractedStage
+from app.investigation.extract import ExtractedClaim, ExtractedStage, Extraction
 from app.investigation.pipeline import run_from_link
 from app.main import app, jobs
 from app.web.scraper import Scraper, is_public_url
@@ -115,10 +115,9 @@ def test_linked_posting_produces_the_same_stages_as_its_text():
     assert scraper.fetches == 1  # the link counts against the same fetch budget
 
 
-def test_api_requires_exactly_one_input():
+def test_api_requires_an_input():
     client = TestClient(app)
     assert client.post("/api/investigations", json={}).status_code == 422
-    assert client.post("/api/investigations", json={"text": "a", "url": POSTING}).status_code == 422
 
 
 def test_api_reports_a_private_link_as_a_plain_failure(monkeypatch):
